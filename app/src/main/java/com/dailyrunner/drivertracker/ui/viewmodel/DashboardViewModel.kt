@@ -107,12 +107,30 @@ class DashboardViewModel(
                     runningWeekEarnings = totalEarnings,
                     runningWeekDaysWorked = daysWorked
                 )
+                refreshPrefillIfIdle()
             }
+        }
+    }
+
+    private suspend fun refreshPrefillIfIdle() {
+        val state = _uiState.value
+        val hasUnsavedEdits = state.endKmText.isNotBlank() ||
+            state.destinationsText.isNotBlank() ||
+            state.notesText.isNotBlank() ||
+            state.isNoWork
+        if (state.existingTrip == null && hasUnsavedEdits) return
+
+        val dateIso = state.selectedDateIso
+        val trip = repository.getTripForDateSync(dateIso)
+        val prevEndKm = repository.getPreviousEndKm(dateIso)
+        if (trip != state.existingTrip || prevEndKm != state.previousEndKmPrefill) {
+            loadSelectedDateTrip(dateIso)
         }
     }
 
     private fun loadSelectedDateTrip(dateIso: String) {
         viewModelScope.launch {
+            repository.seedDummyDataIfEmpty()
             val trip = repository.getTripForDateSync(dateIso)
             val prevEndKm = repository.getPreviousEndKm(dateIso)
 

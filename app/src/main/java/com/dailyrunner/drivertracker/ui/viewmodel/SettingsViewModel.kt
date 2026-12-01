@@ -216,6 +216,20 @@ class SettingsViewModel(
         }
     }
 
+    fun loadSampleDummyData() {
+        viewModelScope.launch {
+            val count = repository.loadSampleDummyData()
+            _messageEvent.emit("Loaded $count sample trips across recent weeks")
+        }
+    }
+
+    fun clearAllData() {
+        viewModelScope.launch {
+            repository.clearAllData()
+            _messageEvent.emit("Cleared all trip logs and weekly cheques")
+        }
+    }
+
     class Factory(private val repository: TripRepository) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {

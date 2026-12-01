@@ -2,6 +2,7 @@ package com.dailyrunner.drivertracker.data.repository
 
 import com.dailyrunner.drivertracker.data.dao.DailyTripDao
 import com.dailyrunner.drivertracker.data.dao.WeeklyChequeDao
+import com.dailyrunner.drivertracker.data.database.DummyDataGenerator
 import com.dailyrunner.drivertracker.data.model.DailyTrip
 import com.dailyrunner.drivertracker.data.model.WeeklyCheque
 import com.dailyrunner.drivertracker.data.preferences.UserPreferencesRepository
@@ -9,6 +10,8 @@ import com.dailyrunner.drivertracker.util.BackupDataPayload
 import com.dailyrunner.drivertracker.util.BackupHelper
 import com.dailyrunner.drivertracker.util.PayPeriodUtils
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -30,6 +33,35 @@ class TripRepository(
     private val weeklyChequeDao: WeeklyChequeDao,
     private val userPreferencesRepository: UserPreferencesRepository
 ) {
+
+    private val seedMutex = Mutex()
+
+    suspend fun seedDummyDataIfEmpty(): Boolean = seedMutex.withLock {
+        if (userPreferencesRepository.hasSeededDummyData()) return false
+        if (dailyTripDao.getAllTripsSync().isNotEmpty()) {
+            userPreferencesRepository.setDummyDataSeeded(true)
+            return false
+        }
+        val bundle = DummyDataGenerator.generateSampleData(getRatePerKm())
+        dailyTripDao.insertAll(bundle.trips)
+        weeklyChequeDao.insertAll(bundle.cheques)
+        userPreferencesRepository.setDummyDataSeeded(true)
+        return true
+    }
+
+    suspend fun loadSampleDummyData(): Int {
+        val bundle = DummyDataGenerator.generateSampleData(getRatePerKm())
+        dailyTripDao.insertAll(bundle.trips)
+        weeklyChequeDao.insertAll(bundle.cheques)
+        userPreferencesRepository.setDummyDataSeeded(true)
+        return bundle.trips.size
+    }
+
+    suspend fun clearAllData() {
+        dailyTripDao.deleteAllTrips()
+        weeklyChequeDao.deleteAllCheques()
+        userPreferencesRepository.setDummyDataSeeded(true)
+    }
 
     val ratePerKmFlow: Flow<Double> = userPreferencesRepository.ratePerKm
     val driverNameFlow: Flow<String> = userPreferencesRepository.driverName

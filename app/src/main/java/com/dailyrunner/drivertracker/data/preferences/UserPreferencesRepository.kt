@@ -76,6 +76,14 @@ class UserPreferencesRepository(context: Context) {
         _fontSize.value = size
     }
 
+    fun hasSeededDummyData(): Boolean {
+        return prefs.getBoolean(KEY_DUMMY_DATA_SEEDED, false)
+    }
+
+    fun setDummyDataSeeded(seeded: Boolean) {
+        prefs.edit().putBoolean(KEY_DUMMY_DATA_SEEDED, seeded).apply()
+    }
+
     companion object {
         private const val KEY_RATE_PER_KM = "rate_per_km"
         private const val KEY_DRIVER_NAME = "driver_name"
@@ -85,6 +93,7 @@ class UserPreferencesRepository(context: Context) {
         private const val KEY_PROFILE_IMAGE_URI = "profile_image_uri"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_FONT_SIZE = "font_size"
+        private const val KEY_DUMMY_DATA_SEEDED = "dummy_data_seeded"
 
         const val THEME_SYSTEM = "SYSTEM"
         const val THEME_LIGHT = "LIGHT"
