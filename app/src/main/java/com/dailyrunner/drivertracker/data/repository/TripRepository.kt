@@ -71,6 +71,19 @@ class TripRepository(
     val profileImageUriFlow: Flow<String?> = userPreferencesRepository.profileImageUri
     val themeModeFlow: Flow<String> = userPreferencesRepository.themeMode
     val fontSizeFlow: Flow<String> = userPreferencesRepository.fontSize
+    val hasPinSetFlow: Flow<Boolean> = userPreferencesRepository.hasPinSet
+    val appLockEnabledFlow: Flow<Boolean> = userPreferencesRepository.appLockEnabled
+    val biometricEnabledFlow: Flow<Boolean> = userPreferencesRepository.biometricEnabled
+
+    fun isAppLockActive(): Boolean = userPreferencesRepository.isAppLockActiveSync()
+    fun isBiometricEnabled(): Boolean = userPreferencesRepository.isBiometricEnabledSync()
+    fun verifyPin(pin: String): Boolean = userPreferencesRepository.verifyPin(pin)
+    fun setPin(pin: String, enableLock: Boolean = true, enableBiometric: Boolean) {
+        userPreferencesRepository.setPin(pin, enableLock, enableBiometric)
+    }
+    fun setAppLockEnabled(enabled: Boolean) = userPreferencesRepository.setAppLockEnabled(enabled)
+    fun setBiometricEnabled(enabled: Boolean) = userPreferencesRepository.setBiometricEnabled(enabled)
+    fun removePinAndDisableLock() = userPreferencesRepository.removePinAndDisableLock()
 
     fun getRatePerKm(): Double = userPreferencesRepository.getRatePerKmSync()
 

@@ -1,6 +1,7 @@
 package com.dailyrunner.drivertracker.ui
 
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
@@ -28,7 +29,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -41,6 +44,7 @@ import androidx.navigation.compose.rememberNavController
 import com.dailyrunner.drivertracker.DailyRunnerApp
 import com.dailyrunner.drivertracker.ui.screens.DashboardScreen
 import com.dailyrunner.drivertracker.ui.screens.HistoryScreen
+import com.dailyrunner.drivertracker.ui.screens.LockScreen
 import com.dailyrunner.drivertracker.ui.screens.SettingsScreen
 import com.dailyrunner.drivertracker.ui.screens.WeeklyChequesScreen
 import com.dailyrunner.drivertracker.ui.theme.DailyRunnerTheme
@@ -57,6 +61,32 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
 }
 
 class MainActivity : ComponentActivity() {
+
+    private var isUnlocked by mutableStateOf(true)
+    private var backgroundedAtMs: Long = 0L
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("is_unlocked", isUnlocked)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        backgroundedAtMs = SystemClock.elapsedRealtime()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val repository = (application as DailyRunnerApp).repository
+        if (backgroundedAtMs > 0L &&
+            repository.isAppLockActive() &&
+            SystemClock.elapsedRealtime() - backgroundedAtMs > 30_000L
+        ) {
+            isUnlocked = false
+        }
+        backgroundedAtMs = 0L
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -66,6 +96,11 @@ class MainActivity : ComponentActivity() {
 
         val app = application as DailyRunnerApp
         val repository = app.repository
+        isUnlocked = if (savedInstanceState != null) {
+            savedInstanceState.getBoolean("is_unlocked", !repository.isAppLockActive())
+        } else {
+            !repository.isAppLockActive()
+        }
 
         setContent {
             val settingsViewModel: SettingsViewModel = viewModel(
@@ -96,6 +131,14 @@ class MainActivity : ComponentActivity() {
             }
 
             DailyRunnerTheme(themeMode = settingsUiState.themeMode, fontSize = settingsUiState.fontSize) {
+                if (!isUnlocked && repository.isAppLockActive()) {
+                    LockScreen(
+                        driverName = settingsUiState.driverName,
+                        biometricEnabled = settingsUiState.biometricEnabled,
+                        onVerifyPin = { pin -> repository.verifyPin(pin) },
+                        onUnlockSuccess = { isUnlocked = true }
+                    )
+                } else {
                 val navController = rememberNavController()
                 val snackbarHostState = remember { SnackbarHostState() }
 
@@ -199,10 +242,12 @@ class MainActivity : ComponentActivity() {
                         composable(Screen.Settings.route) {
                             SettingsScreen(
                                 viewModel = settingsViewModel,
-                                snackbarHostState = snackbarHostState
+                                snackbarHostState = snackbarHostState,
+                                onLockAppNow = { isUnlocked = false }
                             )
                         }
                     }
+                }
                 }
             }
         }

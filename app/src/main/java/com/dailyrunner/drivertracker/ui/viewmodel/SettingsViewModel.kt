@@ -29,6 +29,10 @@ data class SettingsUiState(
     val showEditProfileDialog: Boolean = false,
     val showVehicleDialog: Boolean = false,
     val showAppearanceDialog: Boolean = false,
+    val showSecurityDialog: Boolean = false,
+    val hasPinSet: Boolean = false,
+    val appLockEnabled: Boolean = false,
+    val biometricEnabled: Boolean = false,
     val totalLifetimeKm: Double = 0.0,
     val totalLifetimeEarnings: Double = 0.0,
     val totalDaysWorked: Int = 0,
@@ -90,6 +94,21 @@ class SettingsViewModel(
                 _uiState.value = _uiState.value.copy(fontSize = size)
             }
         }
+        viewModelScope.launch {
+            repository.hasPinSetFlow.collectLatest { hasPin ->
+                _uiState.value = _uiState.value.copy(hasPinSet = hasPin)
+            }
+        }
+        viewModelScope.launch {
+            repository.appLockEnabledFlow.collectLatest { enabled ->
+                _uiState.value = _uiState.value.copy(appLockEnabled = enabled)
+            }
+        }
+        viewModelScope.launch {
+            repository.biometricEnabledFlow.collectLatest { bioEnabled ->
+                _uiState.value = _uiState.value.copy(biometricEnabled = bioEnabled)
+            }
+        }
         viewModelScope.launch(Dispatchers.Default) {
             repository.getAllTrips().collectLatest { trips ->
                 val sumKm = trips.sumOf { it.totalKm }
@@ -118,6 +137,47 @@ class SettingsViewModel(
 
     fun closeAppearanceDialog() {
         _uiState.value = _uiState.value.copy(showAppearanceDialog = false)
+    }
+
+    fun openSecurityDialog() {
+        _uiState.value = _uiState.value.copy(showSecurityDialog = true)
+    }
+
+    fun closeSecurityDialog() {
+        _uiState.value = _uiState.value.copy(showSecurityDialog = false)
+    }
+
+    fun savePinSetup(pin: String, enableBiometric: Boolean) {
+        repository.setPin(pin = pin, enableLock = true, enableBiometric = enableBiometric)
+        _uiState.value = _uiState.value.copy(showSecurityDialog = false)
+        viewModelScope.launch {
+            val modeText = if (enableBiometric) "PIN & Fingerprint lock enabled" else "4-digit PIN lock enabled"
+            _messageEvent.emit(modeText)
+        }
+    }
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        repository.setAppLockEnabled(enabled)
+        viewModelScope.launch {
+            _messageEvent.emit(if (enabled) "App Lock enabled" else "App Lock paused")
+        }
+    }
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        repository.setBiometricEnabled(enabled)
+        viewModelScope.launch {
+            _messageEvent.emit(if (enabled) "Fingerprint unlock enabled" else "Fingerprint unlock disabled")
+        }
+    }
+
+    fun verifyCurrentPin(pin: String): Boolean {
+        return repository.verifyPin(pin)
+    }
+
+    fun removeAppLock() {
+        repository.removePinAndDisableLock()
+        _uiState.value = _uiState.value.copy(showSecurityDialog = false)
+        viewModelScope.launch { _messageEvent.emit("PIN & App Lock removed") }
     }
 
     fun openEditProfileDialog() {

@@ -40,7 +40,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.Backup
@@ -64,6 +66,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -74,8 +77,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.dailyrunner.drivertracker.ui.viewmodel.SettingsViewModel
+import com.dailyrunner.drivertracker.util.BiometricAuthHelper
+import com.dailyrunner.drivertracker.util.BiometricStatus
 import com.dailyrunner.drivertracker.util.PayPeriodUtils
 import kotlinx.coroutines.flow.collectLatest
 import java.util.Locale
@@ -83,7 +89,8 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
-    snackbarHostState: SnackbarHostState
+    snackbarHostState: SnackbarHostState,
+    onLockAppNow: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
@@ -125,6 +132,24 @@ fun SettingsScreen(
             onThemeChange = { viewModel.setThemeMode(it) },
             onFontSizeChange = { viewModel.setFontSize(it) },
             onDismiss = { viewModel.closeAppearanceDialog() }
+        )
+    }
+
+    if (uiState.showSecurityDialog) {
+        SecuritySettingsDialog(
+            hasPinSet = uiState.hasPinSet,
+            appLockEnabled = uiState.appLockEnabled,
+            biometricEnabled = uiState.biometricEnabled,
+            onSavePin = { pin, bio -> viewModel.savePinSetup(pin, bio) },
+            onToggleAppLock = { enabled -> viewModel.setAppLockEnabled(enabled) },
+            onToggleBiometric = { enabled -> viewModel.setBiometricEnabled(enabled) },
+            onVerifyCurrentPin = { pin -> viewModel.verifyCurrentPin(pin) },
+            onRemoveAppLock = { viewModel.removeAppLock() },
+            onLockNow = {
+                viewModel.closeSecurityDialog()
+                onLockAppNow()
+            },
+            onDismiss = { viewModel.closeSecurityDialog() }
         )
     }
 
@@ -364,6 +389,18 @@ fun SettingsScreen(
             title = "Appearance",
             subtitle = "${when (uiState.themeMode) { "LIGHT" -> "White Theme"; "DARK" -> "Dark Theme"; else -> "System Default" }} \u2022 ${when (uiState.fontSize) { "SMALL" -> "Small Text"; "LARGE" -> "Large Text"; else -> "Medium Text" }}",
             onClick = { viewModel.openAppearanceDialog() }
+        )
+
+        // Menu Item Card: App Lock (PIN & Fingerprint)
+        SettingsMenuItemCard(
+            title = "App Lock (PIN & Fingerprint)",
+            subtitle = when {
+                !uiState.hasPinSet -> "Off \u2022 Tap to set PIN & Fingerprint"
+                !uiState.appLockEnabled -> "Paused \u2022 PIN configured"
+                uiState.biometricEnabled -> "Enabled \u2022 Fingerprint & PIN"
+                else -> "Enabled \u2022 4-Digit PIN"
+            },
+            onClick = { viewModel.openSecurityDialog() }
         )
 
         // Menu Item Card: Data Backup
@@ -1089,6 +1126,354 @@ fun AppearanceDialog(
                 shape = RoundedCornerShape(10.dp)
             ) {
                 Text("Done", fontWeight = FontWeight.Bold)
+            }
+        },
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(20.dp)
+    )
+}
+
+@Composable
+fun SecuritySettingsDialog(
+    hasPinSet: Boolean,
+    appLockEnabled: Boolean,
+    biometricEnabled: Boolean,
+    onSavePin: (String, Boolean) -> Unit,
+    onToggleAppLock: (Boolean) -> Unit,
+    onToggleBiometric: (Boolean) -> Unit,
+    onVerifyCurrentPin: (String) -> Boolean,
+    onRemoveAppLock: () -> Unit,
+    onLockNow: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val biometricStatus = remember(context) { BiometricAuthHelper.getBiometricStatus(context) }
+    val biometricAvailable = biometricStatus == BiometricStatus.AVAILABLE
+
+    var isEditingPin by remember(hasPinSet) { mutableStateOf(!hasPinSet) }
+    var currentPinInput by remember { mutableStateOf("") }
+    var newPinInput by remember { mutableStateOf("") }
+    var confirmPinInput by remember { mutableStateOf("") }
+    var setupBiometric by remember(biometricEnabled, biometricAvailable, hasPinSet) {
+        mutableStateOf(if (!hasPinSet) biometricAvailable else biometricEnabled)
+    }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+                Text(
+                    text = if (isEditingPin && hasPinSet) "Change Security PIN"
+                    else if (!hasPinSet) "Setup App Lock"
+                    else "App Lock & Security",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (isEditingPin) {
+                    Text(
+                        text = if (hasPinSet) "Verify your current PIN and set a new 4-digit PIN."
+                        else "Set a 4-digit PIN to protect your trips and earnings. You can also unlock with your fingerprint.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (hasPinSet) {
+                        OutlinedTextField(
+                            value = currentPinInput,
+                            onValueChange = { input ->
+                                if (input.length <= 4 && input.all { it.isDigit() }) {
+                                    currentPinInput = input
+                                    errorMessage = null
+                                }
+                            },
+                            label = { Text("Current 4-Digit PIN") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = newPinInput,
+                        onValueChange = { input ->
+                            if (input.length <= 4 && input.all { it.isDigit() }) {
+                                newPinInput = input
+                                errorMessage = null
+                            }
+                        },
+                        label = { Text(if (hasPinSet) "New 4-Digit PIN" else "Enter 4-Digit PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+
+                    OutlinedTextField(
+                        value = confirmPinInput,
+                        onValueChange = { input ->
+                            if (input.length <= 4 && input.all { it.isDigit() }) {
+                                confirmPinInput = input
+                                errorMessage = null
+                            }
+                        },
+                        label = { Text("Confirm 4-Digit PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+
+                    if (!hasPinSet) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = LocalDailyRunnerColors.current.nestedSurface,
+                            border = BorderStroke(1.dp, LocalDailyRunnerColors.current.cardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Fingerprint,
+                                        contentDescription = null,
+                                        tint = if (biometricAvailable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Fingerprint Unlock",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = when (biometricStatus) {
+                                                BiometricStatus.AVAILABLE -> "Use biometrics alongside PIN"
+                                                BiometricStatus.NONE_ENROLLED -> "No fingerprint enrolled in Android Settings"
+                                                BiometricStatus.UNAVAILABLE -> "Biometrics unavailable on device"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = setupBiometric && biometricAvailable,
+                                    onCheckedChange = { setupBiometric = it },
+                                    enabled = biometricAvailable
+                                )
+                            }
+                        }
+                    }
+
+                    if (errorMessage != null) {
+                        Text(
+                            text = errorMessage!!,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
+                    // Existing PIN Management Controls
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = LocalDailyRunnerColors.current.nestedSurface,
+                        border = BorderStroke(1.dp, LocalDailyRunnerColors.current.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Enable App Lock",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Require authentication on app open",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = appLockEnabled,
+                                onCheckedChange = onToggleAppLock
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = LocalDailyRunnerColors.current.nestedSurface,
+                        border = BorderStroke(1.dp, LocalDailyRunnerColors.current.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Fingerprint,
+                                    contentDescription = null,
+                                    tint = if (biometricAvailable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Column {
+                                    Text(
+                                        text = "Fingerprint Unlock",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = when (biometricStatus) {
+                                            BiometricStatus.AVAILABLE -> "Allow fingerprint / biometric unlock"
+                                            BiometricStatus.NONE_ENROLLED -> "No fingerprint enrolled in Android Settings"
+                                            BiometricStatus.UNAVAILABLE -> "Biometrics unavailable on device"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = biometricEnabled && biometricAvailable,
+                                onCheckedChange = onToggleBiometric,
+                                enabled = biometricAvailable && appLockEnabled
+                            )
+                        }
+                    }
+
+                    if (appLockEnabled) {
+                        Button(
+                            onClick = onLockNow,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Lock App Now", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            isEditingPin = true
+                            errorMessage = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Change 4-Digit PIN", fontWeight = FontWeight.SemiBold)
+                    }
+
+                    TextButton(
+                        onClick = onRemoveAppLock,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Remove PIN & Turn Off Lock",
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (isEditingPin) {
+                Button(
+                    onClick = {
+                        if (hasPinSet && !onVerifyCurrentPin(currentPinInput)) {
+                            errorMessage = "Current PIN is incorrect"
+                            return@Button
+                        }
+                        if (newPinInput.length != 4) {
+                            errorMessage = "Enter a 4-digit PIN"
+                            return@Button
+                        }
+                        if (newPinInput != confirmPinInput) {
+                            errorMessage = "PINs do not match"
+                            return@Button
+                        }
+                        onSavePin(newPinInput, setupBiometric && biometricAvailable)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(if (hasPinSet) "Update PIN" else "Enable Lock", fontWeight = FontWeight.Bold)
+                }
+            } else {
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Done", fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        dismissButton = {
+            if (isEditingPin) {
+                TextButton(
+                    onClick = {
+                        if (hasPinSet) {
+                            isEditingPin = false
+                            currentPinInput = ""
+                            newPinInput = ""
+                            confirmPinInput = ""
+                            errorMessage = null
+                        } else {
+                            onDismiss()
+                        }
+                    }
+                ) {
+                    Text(if (hasPinSet) "Back" else "Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         },
         containerColor = MaterialTheme.colorScheme.surface,
